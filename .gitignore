@@ -2,3 +2,6 @@
 build/
 .DS_Store
 *.xcuserstate
+
+# 本机 CodeGraph 索引缓存
+.codegraph/
