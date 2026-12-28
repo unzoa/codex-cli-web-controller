@@ -139,12 +139,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         webView.load(URLRequest(url: targetURL))
     }
 
+    /// GUI 启动的 App 不经过交互式 shell，~/.zshrc 里的 nvm 不会被加载，
+    /// 导致 `#!/usr/bin/env node` 找不到 node。这里主动解析 node 所在目录并前置到 PATH。
+    private func resolveNodeBinDir(projectDir: String) -> String? {
+        let fm = FileManager.default
+        var candidates: [String] = []
+
+        // 1. 显式指定
+        if let explicit = ProcessInfo.processInfo.environment["CODEX_NODE_BIN"], fm.isExecutableFile(atPath: explicit) {
+            return (explicit as NSString).deletingLastPathComponent
+        }
+
+        // 2. 项目 .nvmrc 指定的版本
+        let nvmVersions = NSHomeDirectory() + "/.nvm/versions/node"
+        let nvmrc = projectDir + "/.nvmrc"
+        if let raw = try? String(contentsOfFile: nvmrc, encoding: .utf8) {
+            let version = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !version.isEmpty {
+                candidates.append(nvmVersions + "/v" + version + "/bin")
+            }
+        }
+
+        // 3. nvm default 别名
+        if let raw = try? String(contentsOfFile: NSHomeDirectory() + "/.nvm/alias/default", encoding: .utf8) {
+            let version = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !version.isEmpty {
+                candidates.append(nvmVersions + "/v" + version + "/bin")
+            }
+        }
+
+        // 4. 已安装的 nvm 版本（按版本号降序）
+        if let versions = try? fm.contentsOfDirectory(atPath: nvmVersions) {
+            let sorted = versions.sorted { a, b in
+                let na = a.dropFirst().split(separator: ".").compactMap { Int($0) }
+                let nb = b.dropFirst().split(separator: ".").compactMap { Int($0) }
+                for (x, y) in zip(na, nb) where x != y { return x > y }
+                return na.count > nb.count
+            }
+            candidates.append(contentsOf: sorted.map { nvmVersions + "/" + $0 + "/bin" })
+        }
+
+        // 5. Homebrew / 系统路径
+        candidates.append(contentsOf: ["/opt/homebrew/bin", "/usr/local/bin"])
+
+        return candidates.first { fm.isExecutableFile(atPath: $0 + "/node") }
+    }
+
     private func startViteServer() {
         if let process = serverProcess, process.isRunning { return }
         let projectDir = resolveProjectDir()
         guard FileManager.default.fileExists(atPath: projectDir) else {
             serverStarting = false
             showStartupError("找不到项目目录：\(projectDir)")
+            return
+        }
+        guard let nodeBinDir = resolveNodeBinDir(projectDir: projectDir) else {
+            serverStarting = false
+            showStartupError("未找到 node 可执行文件，请先安装 Node.js 或设置 CODEX_NODE_BIN。")
             return
         }
 
@@ -168,6 +219,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 "exec ./node_modules/.bin/vite --host 127.0.0.1 --port 5180 --strictPort",
             ]
             process.currentDirectoryURL = URL(fileURLWithPath: projectDir, isDirectory: true)
+            var environment = ProcessInfo.processInfo.environment
+            let existingPath = environment["PATH"] ?? "/usr/bin:/bin"
+            environment["PATH"] = nodeBinDir + ":" + existingPath
+            process.environment = environment
             process.standardOutput = logHandle
             process.standardError = logHandle
             process.terminationHandler = { [weak self] proc in
