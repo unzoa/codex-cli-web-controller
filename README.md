@@ -25,33 +25,85 @@ Web 控制台本身需要先跑一个 Vite 服务，再用浏览器访问 `http:
 - 本机已安装并登录 Codex CLI，`codex app-server` 可用
 - Python 3 + Pillow（可选，仅用于生成圆角图标；未安装时回退为方形图标）
 
-## 快速开始
+## 与 codex-cli-showcase 联动使用
 
-### 安装到应用程序目录（推荐）
+本项目不自带 Web 页面，而是把 [codex-cli-showcase](../codex-cli-showcase) 作为 Web 前端和 Codex CLI 桥接服务。推荐将两个仓库放在相邻目录：
+
+```text
+~/github/
+├── codex-cli-showcase/         # Web 控制台、Vite 插件、codex app-server 桥接
+└── codex-cli-web-controller/   # macOS App 桌面壳
+```
+
+### 1. 准备 Web 控制台
 
 ```bash
-cd codex-cli-web-controller
+cd ~/github/codex-cli-showcase
+npm install
+codex login status
+```
+
+如果 `codex login status` 显示未登录，先执行 `codex login` 完成登录。准备好后不需要一直手动运行 `npm run dev`，App 启动时会自动检查并拉起 Vite。
+
+如果仍希望在浏览器中使用 Web 控制台，可以单独运行：
+
+```bash
+cd ~/github/codex-cli-showcase
+npm run dev
+```
+
+然后访问 `http://localhost:5180/`。此时再打开桌面 App，它会直接复用这个 Vite 服务，退出 App 也不会停止手动启动的服务。
+
+### 2. App 如何联动
+
+- App 默认加载 `http://localhost:5180/`，先探测服务是否已运行。
+- 服务未运行时，App 在 `CODEX_PROJECT_DIR` 指定的目录执行 `./node_modules/.bin/vite --host 127.0.0.1 --port 5180 --strictPort`；默认目录是 `/Users/unzoa/github/codex-cli-showcase`。
+- `codex-cli-showcase` 的 Vite 插件会挂载 `/codex-ws`，并在页面连接后启动 `codex app-server --stdio`，因此对话、审批和文件变更都使用本机 Codex CLI 的登录状态。
+- 浏览器和桌面 App 共用 `~/.codex/web-controller-state.json`，收藏内容保持一致。
+- 如果 Vite 由 App 拉起，退出 App 时会自动停止；如果 Vite 是手动启动的，退出 App 不会影响它。
+
+如果 `codex-cli-showcase` 不在默认目录，可从终端通过 `CODEX_PROJECT_DIR` 指定路径后启动 App：
+
+```bash
+CODEX_PROJECT_DIR="$HOME/github/codex-cli-showcase" \
+  "$HOME/Applications/Codex CLI Web Controller.app/Contents/MacOS/CodexWebController"
+```
+
+> 从 Finder 或 Launchpad 双击启动时不会读取 shell 中的环境变量。需要固定使用自定义路径时，请修改 `Sources/CodexWebController/main.swift` 中的 `defaultProjectDir` 后重新打包。
+
+## 打包并运行本地 macOS App
+
+以下命令均在 `codex-cli-web-controller` 目录执行。打包产物只包含桌面壳，不会把 `codex-cli-showcase`、Node.js 或 Codex CLI 一起打进 App。
+
+### 日常使用：打包并安装到应用程序目录（推荐）
+
+```bash
+cd ~/github/codex-cli-web-controller
 ./scripts/install-app.sh
 ```
 
 脚本依次执行：构建 release 版本并生成 `.app` → 结束正在运行的旧 App → 复制到 `~/Applications/Codex CLI Web Controller.app` → 向 LaunchServices 注册 → 自动打开 App。
 
-之后从 Launchpad / Spotlight 启动，或把 App 从 `~/Applications` 拖到 Dock 即可。**打开 App 即可使用，不需要再手动执行 `npm run dev`。**
+之后可以从 Launchpad / Spotlight 启动，或把 `~/Applications/Codex CLI Web Controller.app` 拖到 Dock。**打开 App 即可使用，不需要再手动执行 `npm run dev`。**
 
-### 开发模式构建
+### 临时构建并运行
+
+只构建到项目内的 `build/` 目录，然后打开：
 
 ```bash
 ./scripts/build-app.sh
 open "build/Codex CLI Web Controller.app"
 ```
 
-或一步完成构建并打开：
+也可以一步完成构建并打开：
 
 ```bash
 ./scripts/run-app.sh
 ```
 
-构建产物在 `build/`，Swift 编译缓存在 `.build/`，两者均已加入 `.gitignore`。
+`build-app.sh` 会执行 release 编译、组装 `.app`、生成 `.icns` 图标并进行 ad-hoc 签名。构建产物位于 `build/Codex CLI Web Controller.app`，Swift 编译缓存在 `.build/`，两者均已加入 `.gitignore`。
+
+> 该 App 仅做 ad-hoc 签名，适合在本机运行；分发给其他电脑需要额外处理签名、公证，并把运行时依赖一并交付。
 
 ## 启动流程
 
@@ -90,6 +142,7 @@ App 启动
 | 命令行参数（第一个） | 无 | 目标 URL，优先级最高 |
 | `CODEX_WEB_URL` | `http://localhost:5180/` | 要加载的 Web 地址 |
 | `CODEX_PROJECT_DIR` | `/Users/unzoa/github/codex-cli-showcase` | Vite 所在项目目录 |
+| `CODEX_NODE_BIN` | 自动探测 | 自动拉起 Vite 时使用的 Node.js 可执行文件路径 |
 
 ```bash
 # 用环境变量覆盖
